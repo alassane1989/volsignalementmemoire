@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "188586367856",
+    "project_id": "volsignalement",
+    "storage_bucket": "volsignalement.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:188586367856:android:73f9846234bfea029ecdb5",
+        "android_client_info": {
+          "package_name": "com.example.vol_signalement"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBUJynvUV7q0dfK3dmDCWwjthz9jCGtspc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

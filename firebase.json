@@ -1,0 +1,41 @@
+{
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "volsignalement",
+          "appId": "1:188586367856:android:73f9846234bfea029ecdb5",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "volsignalement",
+          "configurations": {
+            "android": "1:188586367856:android:73f9846234bfea029ecdb5",
+            "ios": "1:188586367856:ios:6f851384124005269ecdb5",
+            "web": "1:188586367856:web:0edc34643c8e715b9ecdb5",
+            "windows": "1:188586367856:web:fa9494ed323b83839ecdb5"
+          }
+        }
+      }
+    }
+  },
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "default",
+      "disallowLegacyRuntimeConfig": true,
+      "ignore": [
+        "node_modules",
+        ".git",
+        "firebase-debug.log",
+        "firebase-debug.*.log",
+        "*.local"
+      ],
+      "predeploy": [
+        "npm --prefix \"$RESOURCE_DIR\" run lint"
+      ]
+    }
+  ]
+}
