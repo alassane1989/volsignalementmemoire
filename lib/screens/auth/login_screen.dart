@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+// 👉 importe ton helper FCM
+import '../../main.dart'; // ou l’endroit où tu as défini updateFcmTokenAndZone
+
 class LoginScreen extends StatefulWidget {
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -46,7 +49,12 @@ class _LoginScreenState extends State<LoginScreen> {
       }
 
       final role = doc['role'];
-      print("Connexion réussie, rôle = $role");
+      final zone = doc.data()?['zone'] ?? "default";
+
+      print("Connexion réussie, rôle = $role, zone = $zone");
+
+      // 🔔 Mise à jour du token et abonnement aux topics
+      await updateFcmTokenAndZone(zone);
 
       if (!mounted) return;
 

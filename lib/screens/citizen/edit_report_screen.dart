@@ -18,6 +18,7 @@ class _EditReportScreenState extends State<EditReportScreen> {
   late String _selectedStatus;
   bool _loading = false;
 
+  // ✅ Liste des statuts normalisés
   final List<String> _statusOptions = [
     "en_attente",
     "en_cours",
@@ -29,7 +30,13 @@ class _EditReportScreenState extends State<EditReportScreen> {
   @override
   void initState() {
     super.initState();
-    _selectedStatus = widget.report.statut;
+    // ✅ Normaliser la valeur initiale pour éviter l’erreur du Dropdown
+    final raw = (widget.report.statut ?? "").trim().toLowerCase();
+    if (_statusOptions.contains(raw)) {
+      _selectedStatus = raw;
+    } else {
+      _selectedStatus = _statusOptions.first; // valeur par défaut
+    }
   }
 
   Future<void> _save() async {
@@ -45,47 +52,67 @@ class _EditReportScreenState extends State<EditReportScreen> {
     setState(() => _loading = false);
 
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text("Signalement mis à jour")),
+      const SnackBar(content: Text("Signalement mis à jour")),
     );
 
-    Navigator.pop(context);
+    Navigator.pop(context); // retour au détail
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text("Modifier le signalement")),
+      appBar: AppBar(title: const Text("Modifier le signalement")),
       body: Padding(
-        padding: EdgeInsets.all(16),
+        padding: const EdgeInsets.all(16),
         child: Form(
           key: _formKey,
           child: Column(
             children: [
               DropdownButtonFormField<String>(
                 value: _selectedStatus,
-                decoration: InputDecoration(labelText: "Statut"),
-                items: _statusOptions
-                    .map((s) => DropdownMenuItem(
-                          value: s,
-                          child: Text(s),
-                        ))
-                    .toList(),
+                decoration: const InputDecoration(labelText: "Statut"),
+                items: _statusOptions.map((s) {
+                  // ✅ Libellés lisibles pour l’utilisateur
+                  String label;
+                  switch (s) {
+                    case "en_attente":
+                      label = "En attente";
+                      break;
+                    case "en_cours":
+                      label = "En cours";
+                      break;
+                    case "valide":
+                      label = "Validé";
+                      break;
+                    case "rejete":
+                      label = "Rejeté";
+                      break;
+                    case "resolu":
+                      label = "Résolu";
+                      break;
+                    default:
+                      label = s;
+                  }
+                  return DropdownMenuItem(value: s, child: Text(label));
+                }).toList(),
                 onChanged: (value) {
-                  setState(() => _selectedStatus = value!);
+                  if (value != null) {
+                    setState(() => _selectedStatus = value);
+                  }
                 },
                 validator: (v) =>
                     v == null || v.isEmpty ? "Sélectionnez un statut" : null,
               ),
 
-              SizedBox(height: 20),
+              const SizedBox(height: 20),
 
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
                   onPressed: _loading ? null : _save,
                   child: _loading
-                      ? CircularProgressIndicator(color: Colors.white)
-                      : Text("Enregistrer"),
+                      ? const CircularProgressIndicator(color: Colors.white)
+                      : const Text("Enregistrer"),
                 ),
               ),
             ],

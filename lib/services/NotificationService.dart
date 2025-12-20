@@ -2,38 +2,31 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/Notification.dart';
 import '../models/Moto.dart';
 
-
 class NotificationService {
   final CollectionReference<Map<String, dynamic>> notifRef =
       FirebaseFirestore.instance.collection('notifications');
-      
 
-  /// ✅ Envoyer une notification
-  Future<void> sendNotification(NotificationItem notif) async {
+  /// ✅ Envoi d'une notification vers Firestore
+  Future<void> sendNotification(NotificationItem notif, {String target = "all"}) async {
     try {
-      await notifRef.doc(notif.id).set(notif.toMap());
+      await notifRef.doc(notif.id).set({
+        ...notif.toMap(),
+        "target": target,
+        "dateHeure": FieldValue.serverTimestamp(),
+      });
     } catch (e) {
       print("Erreur sendNotification: $e");
     }
   }
 
-  /// ✅ Récupérer les notifications d’un utilisateur
-  Future<List<NotificationItem>> getUserNotifications(String userId) async {
-    final snapshot =
-        await notifRef.where('userId', isEqualTo: userId).get();
-
-    return snapshot.docs
-        .map((doc) => NotificationItem.fromMap(doc.data() ?? {}, doc.id))
-        .toList();
-  }
-
-  /// ✅ Stream temps réel des notifications d’un utilisateur
+  /// ✅ Flux des notifications pour un utilisateur + global
   Stream<List<NotificationItem>> getUserNotificationsStream(String userId) {
     return notifRef
-        .where('userId', isEqualTo: userId)
+        .where('userId', whereIn: [userId, 'all']) // filtre pour l'utilisateur + global
+        .orderBy('dateHeure', descending: true)
         .snapshots()
         .map((snapshot) => snapshot.docs
-            .map((doc) => NotificationItem.fromMap(doc.data() ?? {}, doc.id))
+            .map((doc) => NotificationItem.fromMap(doc.data(), doc.id))
             .toList());
   }
 
@@ -53,5 +46,37 @@ class NotificationService {
     } catch (e) {
       print("Erreur deleteNotification: $e");
     }
+  }
+
+  /// 🚨 Notification spéciale : moto volée
+  Future<void> notifyStolenMoto(Moto moto) async {
+    final notif = NotificationItem(
+      id: moto.id,
+      userId: "all",
+      type: "vol",
+      title: "Vol signalé à ${moto.zone ?? 'votre zone'}",
+      message: "🚨 La moto ${moto.immatriculation} a été signalée volée.",
+      lu: false,
+      dateHeure: DateTime.now(),
+    );
+
+    await sendNotification(notif, target: "all");
+  }
+
+  /// ⚠️ Notification spéciale : détection BLE
+  Future<void> notifyDetection(Moto moto, String deviceId) async {
+    final notif = NotificationItem(
+      id: "${moto.id}_${DateTime.now().millisecondsSinceEpoch}",
+      userId: "all",
+      type: "detection",
+      title: "Moto détectée à ${moto.zone ?? 'votre zone'}",
+      message: "⚠️ La moto ${moto.immatriculation} vient d’être repérée (deviceId: $deviceId).",
+      lu: false,
+      dateHeure: DateTime.now(),
+    );
+
+    // 🔔 Envoie aux citoyens et policiers
+    await sendNotification(notif, target: "citizens");
+    await sendNotification(notif, target: "police");
   }
 }

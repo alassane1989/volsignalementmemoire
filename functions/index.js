@@ -8,46 +8,126 @@
  */
 
 const {setGlobalOptions} = require("firebase-functions");
-const {onRequest} = require("firebase-functions/https");
-const logger = require("firebase-functions/logger");
 const functions = require("firebase-functions");
 const admin = require("firebase-admin");
 
 admin.initializeApp();
 
 // ✅ Limite globale des instances
-setGlobalOptions({ maxInstances: 10 });
+setGlobalOptions({maxInstances: 10});
 
-// Exemple de fonction HTTP (commentée)
-// exports.helloWorld = onRequest((request, response) => {
-//     logger.info("Hello logs!", { structuredData: true });
-//     response.send("Hello from Firebase!");
-// });
-
-// ✅ Fonction Firestore → Push Notification
-exports.sendPushOnNotificationCreate = functions.firestore
-    .document("notifications/{notifId}")
+/**
+ * 🔔 Notification BLE : zone prioritaire + fallback global
+ */
+exports.notifyOnDetection = functions.firestore
+    .document("detections/{detectionId}")
     .onCreate(async (snap, context) => {
-        const notif = snap.data();
-        const title = notif.title || "Nouvelle notification";
-        const body = notif.body || "Vous avez reçu une alerte";
+      const detection = snap.data();
+      if (!detection || !detection.lat || !detection.lng) return null;
 
-        const usersSnapshot = await admin.firestore().collection("users").get();
-        const tokens = [];
+      const RADIUS_KM = 5; // rayon de la zone
+      const now = Date.now();
+      const ACTIVE_TIME = 1000 * 60 * 30; // 30 min activité utilisateur
 
-        usersSnapshot.forEach((doc) => {
-            const token = doc.data().fcmToken;
-            if (token) {
-                tokens.push(token);
-            }
-        });
+      // 🔍 Récupération moto
+      const motoSnap = await admin.firestore()
+          .collection("motos")
+          .doc(detection.motoId)
+          .get();
 
-        const payload = {
-            notification: { title, body },
-            data: { notifId: context.params.notifId },
-        };
+      if (!motoSnap.exists) return null;
+      const moto = motoSnap.data();
 
-        if (tokens.length > 0) {
-            await admin.messaging().sendToDevice(tokens, payload);
+      // 🔍 Récupération utilisateurs actifs avec position
+      const usersSnap = await admin.firestore()
+          .collection("users").get();
+
+      const tokensInZone = [];
+
+      usersSnap.forEach((doc) => {
+        const user = doc.data();
+
+        if (!user.fcmToken || !user.lastLocation ||
+           !user.lastLocationUpdatedAt) {
+          return;
         }
+
+        // ⏱️ utilisateur récent ?
+        const lastUpdate = user.lastLocationUpdatedAt.toMillis();
+        if (now - lastUpdate > ACTIVE_TIME) return;
+
+        // 📏 Distance
+        const distance = haversineDistance(
+            detection.lat,
+            detection.lng,
+            user.lastLocation.latitude,
+            user.lastLocation.longitude,
+        );
+
+        if (distance <= RADIUS_KM) {
+          tokensInZone.push(user.fcmToken);
+        }
+      });
+
+      // 🔔 Payload commun
+      const payload = {
+        notification: {
+          title: "⚠️ Moto volée détectée",
+          body: `Moto ${moto.immatriculation} repérée près de vous`,
+        },
+        android: {
+          notification: {
+            channelId: "default_channel",
+          },
+        },
+        data: {
+          motoId: detection.motoId,
+          detectionId: context.params.detectionId,
+          type: "ble_detection",
+        },
+      };
+
+      try {
+      // 🟢 PRIORITÉ : zone
+        if (tokensInZone.length > 0) {
+          await admin.messaging().sendToDevice(tokensInZone, payload);
+          console.log("Notification ZONE envoyée :", tokensInZone.length);
+        } else {
+        // 🔁 FALLBACK : global
+          await admin.messaging().sendToTopic("citizens", payload);
+          console.log("Fallback GLOBAL utilisé");
+        }
+
+        // 👮 Police toujours notifiée
+        await admin.messaging().sendToTopic("police", payload);
+        console.log("Notification envoyée à la police");
+      } catch (err) {
+        console.error("Erreur notification :", err);
+      }
+
+      return null;
     });
+
+/**
+ * 📐 Calcul distance GPS (Haversine)
+ * @param {number} lat1 - Latitude du premier point
+ * @param {number} lon1 - Longitude du premier point
+ * @param {number} lat2 - Latitude du second point
+ * @param {number} lon2 - Longitude du second point
+ * @return {number} Distance en kilomètres
+ */
+function haversineDistance(lat1, lon1, lat2, lon2) {
+  const toRad = (x) => (x * Math.PI) / 180;
+  const R = 6371;
+
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) *
+      Math.cos(toRad(lat2)) *
+      Math.sin(dLon / 2) ** 2;
+
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}

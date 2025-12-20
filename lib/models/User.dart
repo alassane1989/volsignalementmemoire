@@ -8,6 +8,7 @@ class User {
   final String telephone;
   final String adresse;
   final DateTime createdAt;
+  final String qrCodeData; // ✅ Nouveau champ
 
   User({
     required this.id,
@@ -17,6 +18,7 @@ class User {
     required this.telephone,
     required this.adresse,
     required this.createdAt,
+    required this.qrCodeData,
   });
 
   /// ✅ Factory avec docId en paramètre
@@ -31,6 +33,7 @@ class User {
       createdAt: (map['createdAt'] is Timestamp)
           ? (map['createdAt'] as Timestamp).toDate()
           : DateTime.now(),
+      qrCodeData: map['qrCodeData'] ?? docId, // ✅ récupération du QR code
     );
   }
 
@@ -43,6 +46,7 @@ class User {
       'telephone': telephone,
       'adresse': adresse,
       'createdAt': Timestamp.fromDate(createdAt),
+      'qrCodeData': qrCodeData, // ✅ sauvegarde du QR code
     };
   }
 }

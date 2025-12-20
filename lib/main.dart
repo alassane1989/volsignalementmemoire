@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'firebase_options.dart';
+
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 
@@ -27,6 +30,11 @@ import 'screens/citizen/public_feed_screen.dart';
 import 'screens/citizen/citizen_help_screen.dart';
 import 'screens/citizen/citizen_home_screen.dart';
 import 'screens/citizen/admin_steps_screen.dart';
+import 'screens/citizen/citizen_qr_screen.dart';
+import 'screens/citizen/citizen_sensor_screen.dart';
+import 'screens/citizen/user_qr_screen.dart';
+import 'screens/citizen/moto_qr_screen.dart';
+import 'screens/citizen/citizen_notification_screen.dart';
 
 // Police
 import 'screens/police/police_home_screen.dart';
@@ -38,12 +46,27 @@ import 'screens/police/verify_plate_screen.dart';
 import 'screens/police/verification_history_screen.dart';
 import 'screens/police/scan_plate_screen.dart';
 
+import 'notification_helper.dart';
+
 final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
     FlutterLocalNotificationsPlugin();
 
-void main() async {
+/// 🔥 BACKGROUND (APP FERMÉE)
+Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
+  debugPrint("Notification reçue en background: ${message.notification?.title}");
+}
+
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
+
+  FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
 
   await Hive.initFlutter();
   await Hive.openBox('offline_reports');
@@ -53,19 +76,41 @@ void main() async {
   runApp(FCMInitializer(child: MyApp()));
 }
 
-// 🔔 Initialisation des notifications
+/// 🔔 INITIALISATION DES NOTIFICATIONS
 Future<void> initNotifications() async {
   const AndroidInitializationSettings androidInit =
       AndroidInitializationSettings('@mipmap/ic_launcher');
 
-  const InitializationSettings initSettings = InitializationSettings(
-    android: androidInit,
-  );
+  const InitializationSettings initSettings =
+      InitializationSettings(android: androidInit);
 
   await flutterLocalNotificationsPlugin.initialize(initSettings);
 
-  await FirebaseMessaging.instance.subscribeToTopic("citizens");
+  /// 🔐 Permissions Android 13+
+  await FirebaseMessaging.instance.requestPermission(
+    alert: true,
+    badge: true,
+    sound: true,
+  );
 
+  /// 🔔 CHANNEL
+  const AndroidNotificationChannel channel = AndroidNotificationChannel(
+    'default_channel',
+    'Alertes Moto',
+    description: 'Alertes BLE et notifications par zone',
+    importance: Importance.high,
+  );
+
+  await flutterLocalNotificationsPlugin
+      .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>()
+      ?.createNotificationChannel(channel);
+
+  /// 🔑 Récupération du token FCM
+  final token = await FirebaseMessaging.instance.getToken();
+  debugPrint("FCM Token: $token");
+
+  /// 🔔 APP OUVERTE (foreground)
   FirebaseMessaging.onMessage.listen((RemoteMessage message) {
     final notification = message.notification;
     if (notification != null) {
@@ -76,7 +121,7 @@ Future<void> initNotifications() async {
         const NotificationDetails(
           android: AndroidNotificationDetails(
             'default_channel',
-            'Notifications',
+            'Alertes Moto',
             importance: Importance.max,
             priority: Priority.high,
           ),
@@ -84,19 +129,39 @@ Future<void> initNotifications() async {
       );
     }
   });
+
+  /// 🔔 TAP SUR NOTIF (background)
+  FirebaseMessaging.onMessageOpenedApp.listen((message) {
+    debugPrint("Notification ouverte par l’utilisateur: ${message.notification?.title}");
+  });
+
+  /// 🔔 APP FERMÉE (terminated)
+  final initialMessage = await FirebaseMessaging.instance.getInitialMessage();
+  if (initialMessage != null) {
+    debugPrint("Notification reçue au démarrage: ${initialMessage.notification?.title}");
+  }
 }
 
-// 🔁 Mise à jour du token FCM
-Future<void> updateFcmToken() async {
+/// 🔁 TOKEN + ZONE
+Future<void> updateFcmTokenAndZone(String zone) async {
   final user = FirebaseAuth.instance.currentUser;
   if (user == null) return;
 
   final token = await FirebaseMessaging.instance.getToken();
   if (token != null) {
-    await FirebaseFirestore.instance.collection('users').doc(user.uid).update({
+    await FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .update({
       'fcmToken': token,
+      'zone': zone,
     });
   }
+
+  // 🔔 Abonnement aux topics
+  await FirebaseMessaging.instance.subscribeToTopic("zone_$zone");
+  await FirebaseMessaging.instance.subscribeToTopic("citizens");
+  await FirebaseMessaging.instance.subscribeToTopic("police");
 }
 
 class MyApp extends StatelessWidget {
@@ -116,8 +181,10 @@ class MyApp extends StatelessWidget {
         '/myReports': (context) => MyReportsScreen(),
         '/publicFeed': (context) => PublicFeedScreen(),
         '/citizenHelp': (context) => CitizenHelpScreen(),
-         '/citizenHome': (context) => CitizenHomeScreen(), // ← AJOUTE CECI
+        '/citizenHome': (context) => CitizenHomeScreen(),
         '/adminSteps': (context) => AdminStepsScreen(),
+
+        // Police
         '/policeHome': (context) => PoliceHomeScreen(),
         '/policeLogin': (context) => PoliceLoginScreen(),
         '/policeDashboard': (context) => PoliceDashboardScreen(),
@@ -126,52 +193,33 @@ class MyApp extends StatelessWidget {
         '/verifyPlate': (context) => VerifyPlateScreen(),
         '/verificationHistory': (context) => VerificationHistoryScreen(),
         '/scanPlate': (context) => ScanPlateScreen(),
-      },
-      theme: ThemeData(
-        brightness: Brightness.dark,
-        primaryColor: Color(0xFF0A1A2F),
-        scaffoldBackgroundColor: Color(0xFF0F1E33),
-        appBarTheme: AppBarTheme(
-          backgroundColor: Color(0xFF0A1A2F),
-          elevation: 0,
-          titleTextStyle: TextStyle(
-            color: Colors.white,
-            fontSize: 20,
-            fontWeight: FontWeight.bold,
-          ),
-          iconTheme: IconThemeData(color: Colors.white),
-        ),
-        textTheme: TextTheme(
-          bodyLarge: TextStyle(color: Colors.white),
-          bodyMedium: TextStyle(color: Colors.white70),
-          titleLarge: TextStyle(color: Colors.white),
-        ),
-        elevatedButtonTheme: ElevatedButtonThemeData(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: Color(0xFF1E3A5F),
-            foregroundColor: Colors.white,
-            padding: EdgeInsets.symmetric(vertical: 14),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
+
+        // Citizen extras
+        '/notifications': (context) => CitizenNotificationsScreen(
+              userId: FirebaseAuth.instance.currentUser?.uid ?? "all",
             ),
-          ),
-        ),
-        inputDecorationTheme: InputDecorationTheme(
-          labelStyle: TextStyle(color: Colors.white70),
-          enabledBorder: OutlineInputBorder(
-            borderSide: BorderSide(color: Colors.white38),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderSide: BorderSide(color: Colors.lightBlueAccent),
-            borderRadius: BorderRadius.circular(10),
-          ),
-        ),
-      ),
+        '/citizenQr': (context) => const CitizenQrScreen(),
+        '/citizenSensor': (context) => const CitizenSensorScreen(),
+        '/userQr': (context) => const UserQrScreen(),
+      },
+
+      /// Moto QR avec argument
+      onGenerateRoute: (settings) {
+        if (settings.name == '/motoQr') {
+          final motoId = settings.arguments as String;
+          return MaterialPageRoute(
+            builder: (context) => MotoQrScreen(motoId: motoId),
+          );
+        }
+        return null;
+      },
+
+      theme: ThemeData.dark(),
     );
   }
 }
 
+/// 🔁 CONNECTIVITÉ + SYNC
 class FCMInitializer extends StatefulWidget {
   final Widget child;
   const FCMInitializer({required this.child});
@@ -186,14 +234,11 @@ class _FCMInitializerState extends State<FCMInitializer> {
   @override
   void initState() {
     super.initState();
-    updateFcmToken();
     listenToConnectivity();
   }
 
   @override
-  Widget build(BuildContext context) {
-    return widget.child;
-  }
+  Widget build(BuildContext context) => widget.child;
 
   void listenToConnectivity() {
     Connectivity().onConnectivityChanged.listen((result) async {

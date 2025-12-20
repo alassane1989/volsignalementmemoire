@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+// 👉 importe ton helper FCM
+import '../../main.dart'; // ou l’endroit où tu as défini updateFcmTokenAndZone
+
 class RegisterScreen extends StatefulWidget {
   @override
   State<RegisterScreen> createState() => _RegisterScreenState();
@@ -31,6 +34,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     try {
       setState(() => loading = true);
 
+      // 🔑 Création du compte Firebase Auth
       final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
         email: emailCtrl.text.trim(),
         password: passCtrl.text.trim(),
@@ -38,6 +42,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
       final uid = cred.user!.uid;
 
+      // 🔑 Génération du QR code (ici on utilise simplement l'uid)
+      final qrCodeData = uid;
+
+      // 🔑 Sauvegarde dans Firestore
       await FirebaseFirestore.instance.collection("users").doc(uid).set({
         "id": uid,
         "nom": nomCtrl.text.trim(),
@@ -46,9 +54,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
         "telephone": telCtrl.text.trim(),
         "role": "citizen",
         "createdAt": DateTime.now(),
+        "qrCodeData": qrCodeData, // ← Ajout du QR code
+        "zone": "default", // ← zone par défaut (tu peux la changer plus tard)
       });
 
-      Navigator.pushReplacementNamed(context, '/citizenHome');
+      // 🔔 Mise à jour du token FCM et abonnement aux topics
+      await updateFcmTokenAndZone("default");
+
+      // 🔁 Redirection vers l'accueil citoyen
+      if (mounted) {
+        Navigator.pushReplacementNamed(context, '/');
+      }
     } on FirebaseAuthException catch (e) {
       String message = "Erreur inconnue";
 

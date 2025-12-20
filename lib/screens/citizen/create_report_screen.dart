@@ -1,17 +1,19 @@
 import 'dart:io';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart' as fb;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:hive/hive.dart';
 
-
+// 🌍 OpenStreetMap
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 
 import '../../models/Moto.dart';
 import '../../models/Report.dart';
@@ -19,6 +21,8 @@ import '../../services/report_service.dart';
 import '../../services/MotoService.dart';
 
 class CreateReportScreen extends StatefulWidget {
+  const CreateReportScreen({super.key});
+
   @override
   State<CreateReportScreen> createState() => _CreateReportScreenState();
 }
@@ -47,7 +51,15 @@ class _CreateReportScreenState extends State<CreateReportScreen> {
   void initState() {
     super.initState();
     _loadMotos();
-    _getLocation(); // récupérer localisation dès l’ouverture
+    _getLocation();
+  }
+
+  @override
+  void dispose() {
+    _descriptionController.dispose();
+    _nomController.dispose();
+    _emailController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadMotos() async {
@@ -55,12 +67,11 @@ class _CreateReportScreenState extends State<CreateReportScreen> {
     if (user == null) return;
 
     final motos = await _motoService.getMotosByUser(user.uid);
-    setState(() {
-      _motos = motos;
-    });
+    if (mounted) {
+      setState(() => _motos = motos);
+    }
   }
 
-  // ✅ UPLOAD PHOTO
   Future<void> _pickPhoto() async {
     final XFile? image = await _picker.pickImage(source: ImageSource.gallery);
     if (image == null) return;
@@ -72,47 +83,39 @@ class _CreateReportScreenState extends State<CreateReportScreen> {
     await storageRef.putFile(File(image.path));
     final url = await storageRef.getDownloadURL();
 
-    setState(() {
-      _photos.add(url);
-    });
+    if (mounted) {
+      setState(() => _photos.add(url));
+    }
   }
 
-  // ✅ SUPPRIMER PHOTO
   void _removePhoto(String url) {
-    setState(() {
-      _photos.remove(url);
-    });
+    setState(() => _photos.remove(url));
   }
 
-  // ✅ LOCALISATION GPS sécurisée
   Future<GeoPoint> _getLocation() async {
     try {
       bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
-      if (!serviceEnabled) throw Exception("Service désactivé");
+      if (!serviceEnabled) throw Exception("Service localisation désactivé");
 
       LocationPermission permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied) {
         permission = await Geolocator.requestPermission();
-        if (permission == LocationPermission.denied) {
-          throw Exception("Permission refusée");
-        }
       }
-      if (permission == LocationPermission.deniedForever) {
-        throw Exception("Permission refusée définitivement");
+      if (permission == LocationPermission.deniedForever ||
+          permission == LocationPermission.denied) {
+        throw Exception("Permission localisation refusée");
       }
 
       final pos = await Geolocator.getCurrentPosition(
         desiredAccuracy: LocationAccuracy.high,
-      ).timeout(Duration(seconds: 10), onTimeout: () {
-        throw Exception("Timeout localisation");
-      });
+      );
 
       final geo = GeoPoint(pos.latitude, pos.longitude);
-      setState(() => _currentLocation = geo);
+      if (mounted) setState(() => _currentLocation = geo);
       return geo;
     } catch (e) {
-      print("Erreur localisation: $e");
-      return GeoPoint(0, 0);
+      debugPrint("Erreur localisation: $e");
+      return const GeoPoint(0, 0);
     }
   }
 
@@ -142,100 +145,91 @@ class _CreateReportScreenState extends State<CreateReportScreen> {
     });
   }
 
-Future<void> _submit() async {
-  if (!_formKey.currentState!.validate()) return;
+  Future<String> _getCityFromLocation(GeoPoint location) async {
+    try {
+      final placemarks = await placemarkFromCoordinates(
+        location.latitude,
+        location.longitude,
+      );
 
-  final user = fb.FirebaseAuth.instance.currentUser;
-  final location = _currentLocation ?? await _getLocation();
-  final role = user != null ? "citizen" : "guest";
-
-  if (role == "guest") {
-    if ((_nomController.text.isEmpty && _emailController.text.isEmpty) || _photos.isEmpty) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("Nom ou email et une photo sont obligatoires pour un invité")),
-        );
+      if (placemarks.isNotEmpty) {
+        final p = placemarks.first;
+        return p.locality ??
+            p.subAdministrativeArea ??
+            p.administrativeArea ??
+            "zone inconnue";
       }
-      return;
+      return "zone inconnue";
+    } catch (e) {
+      debugPrint("Erreur ville: $e");
+      return "zone inconnue";
     }
   }
 
-  final report = Report(
-    id: "",
-    userId: user?.uid ?? "",
-    role: role,
-    nom: role == "guest" ? _nomController.text : null,
-    email: role == "guest" ? _emailController.text : null,
-    type: _selectedType ?? "",
-    description: _descriptionController.text,
-    photo: _photos.isNotEmpty ? _photos.first : "",
-    photos: _photos,
-    motoId: _selectedMoto?.id,
-    plaque: _selectedMoto?.immatriculation,
-    dateHeureVol: _dateHeureVol,
-    localisation: location,
-    statut: 'a_verifier',
-    createdAt: DateTime.now(),
-  );
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
 
-  if (mounted) setState(() => _loading = true);
+    final user = fb.FirebaseAuth.instance.currentUser;
+    final role = user != null ? "citizen" : "guest";
+    final location = _currentLocation ?? await _getLocation();
 
-  try {
-    await _reportService.createReportAuto(report);
+    if (role == "guest" &&
+        (_photos.isEmpty ||
+            (_nomController.text.isEmpty &&
+                _emailController.text.isEmpty))) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text("Nom/email et une photo sont obligatoires"),
+        ),
+      );
+      return;
+    }
 
-    if (await _reportService.isConnected()) {
+    final report = Report(
+      id: "",
+      userId: user?.uid ?? "",
+      role: role,
+      nom: role == "guest" ? _nomController.text : null,
+      email: role == "guest" ? _emailController.text : null,
+      type: _selectedType ?? "",
+      description: _descriptionController.text,
+      photo: _photos.isNotEmpty ? _photos.first : "",
+      photos: _photos,
+      motoId: _selectedMoto?.id,
+      plaque: _selectedMoto?.immatriculation,
+      dateHeureVol: _dateHeureVol,
+      localisation: location,
+      statut: 'a_verifier',
+      createdAt: DateTime.now(),
+    );
+
+    setState(() => _loading = true);
+
+    try {
+      await _reportService.createReportAuto(report);
+
       final city = await _getCityFromLocation(location);
       await FirebaseFirestore.instance.collection('notifications').add({
         'title': 'Vol signalé à $city',
         'body': 'Une moto a été volée dans votre zone',
         'timestamp': FieldValue.serverTimestamp(),
       });
-    }
 
-    if (mounted) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("Signalement créé avec succès")),
+        );
+        Navigator.pop(context);
+      }
+    } catch (e) {
+      debugPrint("Erreur enregistrement: $e");
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text("Signalement créé avec succès")),
+        const SnackBar(content: Text("Erreur lors de l’enregistrement")),
       );
+    } finally {
+      if (mounted) setState(() => _loading = false);
     }
-
-    // ✅ Attendre proprement avant de quitter l’écran
-    await Future.delayed(Duration(seconds: 2));
-    if (mounted) Navigator.pop(context);
-
-  } catch (e) {
-    print("Erreur lors de l’enregistrement : $e");
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text("Erreur lors de l’enregistrement")),
-      );
-    }
-  } finally {
-    if (mounted) setState(() => _loading = false);
   }
-}
-
-
-Future<String> _getCityFromLocation(GeoPoint location) async {
-  try {
-    final placemarks = await placemarkFromCoordinates(
-      location.latitude,
-      location.longitude,
-    );
-
-    if (placemarks.isNotEmpty) {
-      final Placemark place = placemarks.first;
-      return place.locality ??
-          place.subAdministrativeArea ??
-          place.administrativeArea ??
-          "zone inconnue";
-    } else {
-      return "zone inconnue";
-    }
-  } catch (e) {
-    print("Erreur lors de la récupération de la ville : $e");
-    return "zone inconnue";
-  }
-}
 
   @override
   Widget build(BuildContext context) {
@@ -243,103 +237,102 @@ Future<String> _getCityFromLocation(GeoPoint location) async {
     final role = user != null ? "citizen" : "guest";
 
     return Scaffold(
-      appBar: AppBar(title: Text("Déclarer un vol ou une perte")),
+      appBar: AppBar(title: const Text("Déclarer un vol ou une perte")),
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: Form(
           key: _formKey,
           child: ListView(
             children: [
-              // ✅ Type de signalement
               DropdownButtonFormField<String>(
-                decoration: InputDecoration(labelText: "Type de signalement"),
-                items: ["vehicule", "document", "objet", "cambriolage"]
+                decoration:
+                    const InputDecoration(labelText: "Type de signalement"),
+                items: const ["vehicule", "document", "objet", "cambriolage"]
                     .map((t) => DropdownMenuItem(value: t, child: Text(t)))
                     .toList(),
-                onChanged: (val) => setState(() => _selectedType = val),
-                validator: (val) => val == null ? "Sélectionnez un type" : null,
+                onChanged: (v) => setState(() => _selectedType = v),
+                validator: (v) => v == null ? "Sélectionnez un type" : null,
               ),
 
-              SizedBox(height: 16),
+              const SizedBox(height: 16),
 
-              // ✅ Si type = véhicule → sélectionner une moto
               if (_selectedType == "vehicule")
                 DropdownButtonFormField<Moto>(
-                  decoration: InputDecoration(labelText: "Moto concernée"),
+                  decoration:
+                      const InputDecoration(labelText: "Moto concernée"),
                   items: _motos
                       .map(
                         (m) => DropdownMenuItem(
                           value: m,
-                          child: Text("${m.immatriculation} - ${m.marque} ${m.modele}"),
+                          child: Text(
+                              "${m.immatriculation} - ${m.marque} ${m.modele}"),
                         ),
                       )
                       .toList(),
-                  onChanged: (moto) => setState(() => _selectedMoto = moto),
-                  validator: (value) =>
-                      _selectedType == "vehicule" && value == null ? "Sélectionnez une moto" : null,
+                  onChanged: (m) => setState(() => _selectedMoto = m),
+                  validator: (v) =>
+                      _selectedType == "vehicule" && v == null
+                          ? "Sélectionnez une moto"
+                          : null,
                 ),
 
-              SizedBox(height: 16),
+              const SizedBox(height: 16),
 
-              // ✅ Champs invités
               if (role == "guest") ...[
                 TextFormField(
                   controller: _nomController,
-                  decoration: InputDecoration(labelText: "Nom"),
+                  decoration: const InputDecoration(labelText: "Nom"),
                 ),
-                SizedBox(height: 16),
+                const SizedBox(height: 16),
                 TextFormField(
                   controller: _emailController,
-                  decoration: InputDecoration(labelText: "Email"),
+                  decoration: const InputDecoration(labelText: "Email"),
                 ),
-                SizedBox(height: 16),
+                const SizedBox(height: 16),
               ],
 
-              // ✅ Date et heure
               ListTile(
-                title: Text("Date et heure du vol/perte"),
+                title: const Text("Date et heure du vol/perte"),
                 subtitle: Text(
                   "${_dateHeureVol.day}/${_dateHeureVol.month}/${_dateHeureVol.year} "
                   "à ${_dateHeureVol.hour}:${_dateHeureVol.minute}",
                 ),
-                trailing: Icon(Icons.calendar_today),
+                trailing: const Icon(Icons.calendar_today),
                 onTap: _selectDateHeure,
               ),
 
-              SizedBox(height: 16),
+              const SizedBox(height: 16),
 
-              // ✅ Description
               TextFormField(
                 controller: _descriptionController,
                 maxLines: 4,
-                decoration: InputDecoration(
-                  labelText: "Description des circonstances",
+                decoration: const InputDecoration(
+                  labelText: "Description",
                   border: OutlineInputBorder(),
                 ),
-                validator: (val) =>
-                    (val == null || val.trim().isEmpty) ? "Décrivez brièvement le vol/perte" : null,
+                validator: (v) =>
+                    v == null || v.trim().isEmpty ? "Description requise" : null,
               ),
 
-              SizedBox(height: 24),
+              const SizedBox(height: 24),
 
-                      // ✅ Photos
-              Text("Photos (obligatoire si invité)", style: TextStyle(fontWeight: FontWeight.bold)),
-              SizedBox(height: 8),
+              Text("Photos", style: TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+
               Wrap(
                 spacing: 8,
                 children: [
                   ..._photos.map((url) => Stack(
                         children: [
-                          Image.network(url, width: 80, height: 80, fit: BoxFit.cover),
+                          Image.network(url,
+                              width: 80, height: 80, fit: BoxFit.cover),
                           Positioned(
                             right: 0,
                             top: 0,
                             child: GestureDetector(
                               onTap: () => _removePhoto(url),
-                              child: Container(
-                                color: Colors.black54,
-                                child: Icon(Icons.close, color: Colors.white, size: 16),
-                              ),
+                              child: const Icon(Icons.close,
+                                  color: Colors.red, size: 18),
                             ),
                           ),
                         ],
@@ -350,44 +343,64 @@ Future<String> _getCityFromLocation(GeoPoint location) async {
                       width: 80,
                       height: 80,
                       color: Colors.grey[300],
-                      child: Icon(Icons.add_a_photo),
+                      child: const Icon(Icons.add_a_photo),
                     ),
                   ),
                 ],
               ),
 
-              SizedBox(height: 24),
+              const SizedBox(height: 24),
 
-              // ✅ Localisation affichée si disponible
               if (_currentLocation != null) ...[
-                Text("Localisation détectée", style: TextStyle(fontWeight: FontWeight.bold)),
-                SizedBox(height: 8),
-                Container(
+                const Text("Localisation détectée",
+                    style: TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                SizedBox(
                   height: 200,
-                  child: GoogleMap(
-                    initialCameraPosition: CameraPosition(
-                      target: LatLng(_currentLocation!.latitude, _currentLocation!.longitude),
-                      zoom: 15,
-                    ),
-                    markers: {
-                      Marker(
-                        markerId: MarkerId("vol"),
-                        position: LatLng(_currentLocation!.latitude, _currentLocation!.longitude),
+                  child: FlutterMap(
+                    options: MapOptions(
+                      initialCenter: LatLng(
+                        _currentLocation!.latitude,
+                        _currentLocation!.longitude,
                       ),
-                    },
+                      initialZoom: 15,
+                    ),
+                    children: [
+                      TileLayer(
+                        urlTemplate:
+                            "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+                        subdomains: const ['a', 'b', 'c'],
+                      ),
+                      MarkerLayer(
+                        markers: [
+                          Marker(
+                            width: 80,
+                            height: 80,
+                            point: LatLng(
+                              _currentLocation!.latitude,
+                              _currentLocation!.longitude,
+                            ),
+                            child: const Icon(
+                              Icons.location_on,
+                              color: Colors.red,
+                              size: 40,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
-                SizedBox(height: 24),
+                const SizedBox(height: 24),
               ],
 
-              // ✅ Bouton d'envoi
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
                   onPressed: _loading ? null : _submit,
                   child: _loading
-                      ? CircularProgressIndicator(color: Colors.white)
-                      : Text("Envoyer le signalement"),
+                      ? const CircularProgressIndicator(color: Colors.white)
+                      : const Text("Envoyer le signalement"),
                 ),
               ),
             ],
