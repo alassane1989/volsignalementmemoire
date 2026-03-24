@@ -1,8 +1,10 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:firebase_auth/firebase_auth.dart' as fb;
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/Moto.dart';
 import '../../models/MotoDocuments.dart';
@@ -28,11 +30,11 @@ class _AddMotoScreenState extends State<AddMotoScreen> {
   final picker = ImagePicker();
   final _motoService = MotoService();
 
-  Future<String> _uploadFile(XFile file, String folder) async {
+  Future<String> _uploadFile(File file, String folder, String ext) async {
     final ref = FirebaseStorage.instance.ref().child(
-      "$folder/${DateTime.now().millisecondsSinceEpoch}.jpg",
+      "$folder/${DateTime.now().millisecondsSinceEpoch}.$ext",
     );
-    await ref.putFile(File(file.path));
+    await ref.putFile(file);
     return await ref.getDownloadURL();
   }
 
@@ -74,21 +76,35 @@ class _AddMotoScreenState extends State<AddMotoScreen> {
 
   Future<void> _pickDoc(String type) async {
     Navigator.pop(context);
-    final XFile? file = await picker.pickImage(source: ImageSource.gallery);
-    if (file == null) return;
-    final url = await _uploadFile(file, "motos/$type");
 
-    setState(() {
-      if (type == "carteGrise") {
-        docs = docs.copyWith(carteGriseUrl: url);
-      } else if (type == "facture") {
-        docs = docs.copyWith(factureUrl: url);
-      } else if (type == "photoMoto") {
-        docs = docs.copyWith(photoMotoUrl: url);
-      } else if (type == "photoPlaque") {
-        docs = docs.copyWith(photoPlaqueUrl: url);
+    try {
+      if (type == "photoMoto" || type == "photoPlaque") {
+        // Image
+        final XFile? imageFile = await picker.pickImage(source: ImageSource.gallery, imageQuality: 80);
+        if (imageFile == null) return;
+        final url = await _uploadFile(File(imageFile.path), "motos/$type", "jpg");
+
+        setState(() {
+          if (type == "photoMoto") docs = docs.copyWith(photoMotoUrl: url);
+          if (type == "photoPlaque") docs = docs.copyWith(photoPlaqueUrl: url);
+        });
+      } else {
+        // PDF
+        final result = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['pdf']);
+        if (result == null) return;
+        final file = File(result.files.single.path!);
+        final url = await _uploadFile(file, "motos/$type", "pdf");
+
+        setState(() {
+          if (type == "carteGrise") docs = docs.copyWith(carteGriseUrl: url);
+          if (type == "facture") docs = docs.copyWith(factureUrl: url);
+        });
       }
-    });
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text("Erreur lors de l'upload: $e")),
+      );
+    }
   }
 
   Future<void> _saveMoto() async {
@@ -123,6 +139,56 @@ class _AddMotoScreenState extends State<AddMotoScreen> {
     }
   }
 
+  Widget _buildDocPreview() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (docs.carteGriseUrl.isNotEmpty) _buildDocTile("Carte grise", docs.carteGriseUrl, "carteGrise"),
+        if (docs.factureUrl.isNotEmpty) _buildDocTile("Facture", docs.factureUrl, "facture"),
+        if (docs.photoMotoUrl.isNotEmpty) _buildDocTile("Photo de la moto", docs.photoMotoUrl, "photoMoto"),
+        if (docs.photoPlaqueUrl.isNotEmpty) _buildDocTile("Photo de la plaque", docs.photoPlaqueUrl, "photoPlaque"),
+      ],
+    );
+  }
+
+  Widget _buildDocTile(String label, String url, String type) {
+    final isPdf = url.toLowerCase().endsWith(".pdf");
+    return ListTile(
+      leading: isPdf
+          ? const Icon(Icons.picture_as_pdf, color: Colors.redAccent, size: 32)
+          : Image.network(url, width: 48, height: 48, fit: BoxFit.cover),
+      title: Text(label, style: const TextStyle(color: Colors.white)),
+      subtitle: Text(isPdf ? "Document PDF" : "Image", style: const TextStyle(color: Colors.white70)),
+      trailing: IconButton(
+        icon: const Icon(Icons.delete, color: Colors.white70),
+        onPressed: () {
+          setState(() {
+            if (type == "carteGrise") docs = docs.copyWith(carteGriseUrl: "");
+            if (type == "facture") docs = docs.copyWith(factureUrl: "");
+            if (type == "photoMoto") docs = docs.copyWith(photoMotoUrl: "");
+            if (type == "photoPlaque") docs = docs.copyWith(photoPlaqueUrl: "");
+          });
+        },
+      ),
+      onTap: () async {
+        if (isPdf) {
+          final uri = Uri.parse(url);
+          if (await canLaunchUrl(uri)) {
+            await launchUrl(uri, mode: LaunchMode.externalApplication);
+          }
+        } else {
+          showDialog(
+            context: context,
+            builder: (_) => Dialog(
+              backgroundColor: Colors.black,
+              child: InteractiveViewer(child: Image.network(url)),
+            ),
+          );
+        }
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -153,11 +219,10 @@ class _AddMotoScreenState extends State<AddMotoScreen> {
                 const SizedBox(height: 16),
                 _buildField(couleurCtrl, "Couleur", Icons.color_lens),
                 const SizedBox(height: 16),
-                _buildField(anneeCtrl, "Année", Icons.calendar_today,
-                    keyboardType: TextInputType.number),
+                _buildField(anneeCtrl, "Année", Icons.calendar_today, keyboardType: TextInputType.number),
                 const SizedBox(height: 24),
 
-                // Bouton documents
+                                // Bouton documents
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton.icon(
@@ -168,10 +233,16 @@ class _AddMotoScreenState extends State<AddMotoScreen> {
                       backgroundColor: Colors.blueAccent,
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       textStyle: const TextStyle(
-                          fontSize: 16, fontWeight: FontWeight.bold),
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
                 ),
+                const SizedBox(height: 16),
+
+                // Aperçu des documents uploadés
+                _buildDocPreview(),
                 const SizedBox(height: 16),
 
                 // Bouton enregistrer
@@ -187,7 +258,9 @@ class _AddMotoScreenState extends State<AddMotoScreen> {
                       backgroundColor: Colors.green,
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       textStyle: const TextStyle(
-                          fontSize: 16, fontWeight: FontWeight.bold),
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
                 ),
@@ -206,8 +279,12 @@ class _AddMotoScreenState extends State<AddMotoScreen> {
     );
   }
 
-  Widget _buildField(TextEditingController ctrl, String label, IconData icon,
-      {TextInputType keyboardType = TextInputType.text}) {
+  Widget _buildField(
+    TextEditingController ctrl,
+    String label,
+    IconData icon, {
+    TextInputType keyboardType = TextInputType.text,
+  }) {
     return TextFormField(
       controller: ctrl,
       keyboardType: keyboardType,

@@ -48,6 +48,9 @@ import 'screens/police/scan_plate_screen.dart';
 
 import 'notification_helper.dart';
 
+import 'utils/date_formatter.dart';
+
+
 final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
     FlutterLocalNotificationsPlugin();
 
@@ -62,6 +65,9 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
+// ✅ Initialiser le formateur de dates
+  await DateFormatter.initialize();
+  
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );

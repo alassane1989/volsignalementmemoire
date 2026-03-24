@@ -57,11 +57,14 @@ dependencies:
   qr_code_tools: ^0.2.0
   flutter_map: ^8.2.2
   latlong2: ^0.9.1
-
+  file_picker: ^10.3.8
+  url_launcher: ^6.3.2
+  package_info_plus: ^8.3.1  # Ajouter cette dépendance
+ 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-
+ 
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is
   # activated in the `analysis_options.yaml` file located at the root of your

@@ -14,6 +14,7 @@ import 'package:hive/hive.dart';
 // 🌍 OpenStreetMap
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../models/Moto.dart';
 import '../../models/Report.dart';
@@ -369,7 +370,8 @@ class _CreateReportScreenState extends State<CreateReportScreen> {
                       TileLayer(
                         urlTemplate:
                             "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
-                        subdomains: const ['a', 'b', 'c'],
+                             userAgentPackageName: 'com.example.vol_signalement',
+                       // subdomains: const ['a', 'b', 'c'],
                       ),
                       MarkerLayer(
                         markers: [

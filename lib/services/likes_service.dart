@@ -18,7 +18,7 @@ class LikesService {
     });
   }
 
-  /// ✅ Retirer un like
+  /// ✅ Retirer un like (delike)
   Future<void> unlikeReport(String reportId, String userId) async {
     final ref = _db.collection('likes').doc('$reportId-$userId');
     await ref.delete();
@@ -35,5 +35,14 @@ class LikesService {
         .where('reportId', isEqualTo: reportId)
         .snapshots()
         .map((s) => s.docs.length);
+  }
+
+  /// ✅ Vérifier si l’utilisateur a déjà liké
+  Stream<bool> hasLiked(String reportId, String userId) {
+    return _db
+        .collection('likes')
+        .doc('$reportId-$userId')
+        .snapshots()
+        .map((doc) => doc.exists);
   }
 }

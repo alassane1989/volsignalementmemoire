@@ -152,7 +152,7 @@ class PublicFeedScreen extends StatelessWidget {
                       child: Row(
                         children: [
                           // ✅ Like
-                          Expanded(
+                        /*  Expanded(
                             child: IconButton(
                               icon: const Icon(Icons.thumb_up_alt_outlined),
                               iconSize: screenWidth < 600 ? 24 : 30,
@@ -172,7 +172,7 @@ class PublicFeedScreen extends StatelessWidget {
                               },
                               tooltip: "J’aime",
                             ),
-                          ),
+                          ),*/
 
                           // ✅ Commenter (activé même pour invités en lecture seule)
                           Expanded(
@@ -212,31 +212,71 @@ class PublicFeedScreen extends StatelessWidget {
 
                           // ✅ Signaler abus
                           Expanded(
-                            child: IconButton(
-                              icon: const Icon(
-                                Icons.flag_outlined,
-                                color: Colors.red,
-                              ),
-                              iconSize: screenWidth < 600 ? 24 : 30,
-                              onPressed: () {
-                                if (userRole == "guest") {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                        "Connectez-vous pour signaler un abus",
-                                      ),
-                                    ),
-                                  );
-                                  Navigator.pushNamed(context, '/login');
-                                } else {
-                                  _abuseService.flagReport(
+                            child: Column(
+                              children: [
+                                StreamBuilder<bool>(
+                                  stream: _likesService.hasLiked(
                                     r.id,
-                                    user!.uid,
-                                    "abus",
-                                  );
-                                }
-                              },
-                              tooltip: "Signaler abus",
+                                    user?.uid ?? "",
+                                  ),
+                                  builder: (context, snapshot) {
+                                    final hasLiked = snapshot.data ?? false;
+                                    return IconButton(
+                                      icon: Icon(
+                                        hasLiked
+                                            ? Icons.thumb_up
+                                            : Icons.thumb_up_alt_outlined,
+                                        color: hasLiked
+                                            ? Colors.blue
+                                            : null, // ✅ bleu si liké
+                                      ),
+                                      iconSize: screenWidth < 600 ? 24 : 30,
+                                      onPressed: () {
+                                        if (userRole == "guest") {
+                                          ScaffoldMessenger.of(
+                                            context,
+                                          ).showSnackBar(
+                                            const SnackBar(
+                                              content: Text(
+                                                "Connectez-vous pour aimer un signalement",
+                                              ),
+                                            ),
+                                          );
+                                          Navigator.pushNamed(
+                                            context,
+                                            '/login',
+                                          );
+                                        } else {
+                                          if (hasLiked) {
+                                            _likesService.unlikeReport(
+                                              r.id,
+                                              user!.uid,
+                                            ); // ✅ delike
+                                          } else {
+                                            _likesService.likeReport(
+                                              r.id,
+                                              user!.uid,
+                                            ); // ✅ like
+                                          }
+                                        }
+                                      },
+                                      tooltip: hasLiked
+                                          ? "Je n’aime plus"
+                                          : "J’aime",
+                                    );
+                                  },
+                                ),
+                                StreamBuilder<int>(
+                                  stream: _likesService.likeCount(r.id),
+                                  builder: (context, snapshot) {
+                                    final count = snapshot.data ?? 0;
+                                    return Text(
+                                      "$count",
+                                      style: const TextStyle(fontSize: 12),
+                                    );
+                                  },
+                                ),
+                              ],
                             ),
                           ),
                         ],
